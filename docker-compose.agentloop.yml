@@ -1,0 +1,90 @@
+# AgentLoop Local Stack
+# Docker Compose for Langfuse + Arize Phoenix
+#
+# Usage:
+#   docker compose -f docker-compose.agentloop.yml up -d
+#   docker compose -f docker-compose.agentloop.yml down
+#
+# Services:
+#   langfuse-db  (postgres:15-alpine)  Port 5433
+#   langfuse     (langfuse/langfuse)   Port 3000
+#   phoenix      (arizephoenix/phoenix) Port 6006
+
+version: "3.9"
+
+services:
+  # ── Langfuse (Observation + Datasets + CI/CD Experiment Gate) ──────────────
+  langfuse-db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: langfuse_pass
+      POSTGRES_DB: langfuse
+    volumes:
+      - langfuse_pgdata:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  langfuse:
+    image: langfuse/langfuse:latest
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+    environment:
+      # Database connection
+      DATABASE_URL: postgresql://langfuse:langfuse_pass@langfuse-db:5432/langfuse
+      # Auth
+      NEXTAUTH_SECRET: changeme-langfuse-secret-32chars-minimum
+      SALT: changeme-salt-32chars-minimum
+      NEXTAUTH_URL: http://localhost:3000
+      # Telemetry off for local use
+      TELEMETRY_ENABLED: "false"
+      # Experimental features (required for datasets)
+      LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "true"
+      # Worker concurrency
+      # Langfuse serves its own static assets
+      CONTEXT_REPORTING_ENABLED: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - langfuse_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/public/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ── Arize Phoenix (Deep Evaluation + Span Analysis) ───────────────────────
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    environment:
+      PHOENIX_SQL_DATABASE_URL: sqlite:///data/phoenix.db
+      PHOENIX_PORT: 6006
+      PHOENIX_HOST: 0.0.0.0
+      PHOENIX_COLLECTOR_TRACES_HOST: 0.0.0.0
+      PHOENIX_COLLECTOR_TRACES_PORT: 6007
+      # Disable telemetry
+      PHOENIX_CLIENT_TELEMETRY_ENABLED: "false"
+      PHOENIX_OTEL_ENABLED: "false"
+    ports:
+      - "6006:6006"
+      - "6007:6007"
+    volumes:
+      - phoenix_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:6006/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  langfuse_pgdata:
+  langfuse_data:
+  phoenix_data:
